@@ -190,17 +190,17 @@ Tor Rotator has no runtime dependencies, so installing it pulls in nothing else.
 
 ```bash
 sudo python3 -m venv /opt/tor-rotator/venv
-sudo /opt/tor-rotator/venv/bin/pip install "git+https://github.com/ApexAiOfficial/tor-rotator@v2.0.0"
+sudo /opt/tor-rotator/venv/bin/pip install "git+https://github.com/ApexAiOfficial/tor-rotator@v2.0.1"
 /opt/tor-rotator/venv/bin/tor-rotator --version
 ```
 
 **From a release wheel, with provenance verification:**
 
 ```bash
-gh release download v2.0.0 --repo ApexAiOfficial/tor-rotator --pattern '*.whl' --pattern 'SHA256SUMS'
+gh release download v2.0.1 --repo ApexAiOfficial/tor-rotator --pattern '*.whl' --pattern 'SHA256SUMS'
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify tor_rotator-2.0.0-py3-none-any.whl --repo ApexAiOfficial/tor-rotator
-sudo /opt/tor-rotator/venv/bin/pip install ./tor_rotator-2.0.0-py3-none-any.whl
+gh attestation verify tor_rotator-2.0.1-py3-none-any.whl --repo ApexAiOfficial/tor-rotator
+sudo /opt/tor-rotator/venv/bin/pip install ./tor_rotator-2.0.1-py3-none-any.whl
 ```
 
 **For interactive use:** `pipx install git+https://github.com/ApexAiOfficial/tor-rotator`.

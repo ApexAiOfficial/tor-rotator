@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2027-01-01
+
+### Fixed
+
+- One dropped connection to check.torproject.org made `verify`, `doctor` and the affected
+  attempt of a rotation fail, although the documentation said that the quorum tolerates
+  individual failures: that provider alone can confirm Tor. When a verification fails only
+  because answers are missing, each provider that failed is now asked again, at most twice per
+  verification. Disagreement, Tor-negative answers and a complete loss of the network are
+  handled as before.
+- The documentation states which provider failures the quorum tolerates and which it does not.
+
+### Changed
+
+- The live test suite repeats a step through another exit, at most three times in all, when a
+  provider did not answer. It still fails at once on a Tor-negative answer, and fails when Tor
+  is never confirmed.
+- Updated the hash-pinned toolchain and the pinned GitHub Actions.
+
 ## [2.0.0] - 2026-11-15
 
 A security- and correctness-focused rebuild. Configuration files from 1.x remain valid
@@ -119,6 +138,7 @@ before publication led to these changes:
   verification with quorum and Tor-route confirmation, atomic state, rotation locking, JSON
   logging, CLI, systemd and torrc examples.
 
+[2.0.1]: https://github.com/ApexAiOfficial/tor-rotator/releases/tag/v2.0.1
 [2.0.0]: https://github.com/ApexAiOfficial/tor-rotator/releases/tag/v2.0.0
 [1.0.1]: https://github.com/ApexAiOfficial/tor-rotator/blob/main/CHANGELOG.md#101---2026-08-31
 [1.0.0]: https://github.com/ApexAiOfficial/tor-rotator/blob/main/CHANGELOG.md#100---2026-08-29
