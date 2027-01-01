@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import re
+from pathlib import Path
 
 import pytest
 
 from conftest import offline_config, runtime_for
 from fakes import EXIT_A, EXIT_B, FakeTorControl
 from tor_rotator.config import RotationConfig, SocksConfig, VerifyConfig
-from tor_rotator.errors import ControlError, ExitCode, LockBusyError
+from tor_rotator.errors import ControlError, ExitCode, LockBusyError, ProbeError, ProbeTimeoutError
 from tor_rotator.lock import ProcessLock
 from tor_rotator.models import ControlStatus, NewnymOutcome, VerificationResult
 from tor_rotator.service import TorRotatorService, _listener_matches
+from tor_rotator.transport import HttpResponse
+from tor_rotator.verify import ExitVerifier
 
 
 class FakeControl:
@@ -500,3 +505,47 @@ def test_default_verifier_observes_stop_requests(tmp_path):
     result = svc.verifier.verify()
     assert not result.ok
     assert all(o.error == "cancelled: stop requested" for o in result.observations)
+
+
+# --- the one-shot unit's time limit --------------------------------------------------
+
+UNIT = Path(__file__).resolve().parents[1] / "deploy" / "systemd" / "tor-rotator-rotate.service"
+CONTROL_REPLIES = 6
+"""Connect, PROTOCOLINFO, AUTHCHALLENGE, AUTHENTICATE, SETEVENTS and SIGNAL NEWNYM."""
+
+
+@pytest.mark.parametrize("behaviour", list(itertools.product(("answers", "hangs", "drops late"), repeat=3)))
+def test_a_rotation_ends_before_the_one_shot_unit_is_stopped(tmp_path, behaviour):
+    """With default settings, whichever providers hang or drop, even on a slow control port."""
+    now = [0.0]
+    config = offline_config(tmp_path, verify=VerifyConfig(), rotation=RotationConfig())
+    hosts = dict(zip(("torproject", "ipify", "icanhazip"), behaviour, strict=True))
+    bodies = {"torproject": json.dumps({"IsTor": True, "IP": EXIT_A}), "ipify": json.dumps({"ip": EXIT_A})}
+
+    def spend(seconds):
+        now[0] += seconds
+
+    def fetch(url):
+        name = next(n for n in hosts if n in url)
+        if hosts[name] == "hangs":
+            spend(config.verify.timeout_seconds)
+            raise ProbeTimeoutError("deadline")
+        if hosts[name] == "drops late":
+            spend(config.verify.timeout_seconds - 0.1)
+            raise ProbeError("SSLEOFError: EOF occurred in violation of protocol")
+        spend(1)
+        return HttpResponse(200, "OK", bodies.get(name, EXIT_A).encode())
+
+    class SlowControl(FakeControl):
+        def signal_newnym(self):
+            spend(CONTROL_REPLIES * config.control.connect_timeout_seconds)
+            spend(config.control.signal_event_timeout_seconds)
+            return super().signal_newnym()
+
+    verifier = ExitVerifier(config.socks, config.verify, fetch=fetch, clock=lambda: now[0])
+    result = TorRotatorService(
+        config, verifier=verifier, control_factory=SlowControl, sleep=spend, clock=lambda: now[0]
+    ).rotate()
+    limit = re.search(r"^TimeoutStartSec=(\d+)s$", UNIT.read_text(encoding="utf-8"), re.MULTILINE)
+    assert limit
+    assert result.duration_ms / 1000 <= 275 < int(limit[1])

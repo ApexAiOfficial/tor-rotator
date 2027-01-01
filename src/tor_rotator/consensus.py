@@ -54,6 +54,16 @@ class ConsensusOutcome:
         """
         return not self.ok and self.split and self.tor_confirmed is not False
 
+    @property
+    def starved(self) -> bool:
+        """Whether only missing answers stand in the way.
+
+        True for a failure in which every provider that did answer reported the same IP and
+        none was Tor-negative: too few votes, or no answer from a Tor-authoritative provider.
+        Asking the silent providers again can complete such a round.
+        """
+        return not self.ok and not self.split and self.tor_confirmed is not False
+
 
 def evaluate(
     observations: Sequence[ProviderObservation],

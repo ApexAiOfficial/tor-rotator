@@ -6,9 +6,9 @@ import pytest
 
 from fakes import EXIT_A, EXIT_B, EchoResponse
 from tor_rotator.config import SocksConfig, VerifyConfig
-from tor_rotator.errors import ConfigurationError, ProbeTimeoutError
+from tor_rotator.errors import ConfigurationError, ProbeError, ProbeTimeoutError
 from tor_rotator.transport import HttpResponse
-from tor_rotator.verify import USER_AGENT, ExitIpVerifier, ExitVerifier
+from tor_rotator.verify import PROVIDER_RETRIES, USER_AGENT, ExitIpVerifier, ExitVerifier
 
 
 def fetcher(answers):
@@ -191,6 +191,168 @@ def test_provider_failures_are_not_resampled():
     result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=fetcher(answers)).verify()
     assert not result.ok
     assert result.rounds == 1
+
+
+# --- Asking again after a failed answer (observed live: an exit resets a single connection)
+
+DROPPED = ProbeError("SSLEOFError: EOF occurred in violation of protocol")
+NAMES = ("torproject", "ipify", "icanhazip")
+
+
+class Script:
+    """Answer each provider from its own list; the last entry repeats."""
+
+    def __init__(self, **answers):
+        self.answers = {name: [answer] for name, answer in standard().items()} | answers
+        self.calls = []
+
+    def __call__(self, url):
+        name = next(n for n in NAMES if n in url)
+        self.calls.append(name)
+        script = self.answers[name]
+        answer = script.pop(0) if len(script) > 1 else script[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.mark.parametrize("drops", [1, 2])
+def test_dropped_tor_authority_connection_is_asked_again(drops):
+    script = Script(torproject=[DROPPED] * drops + [standard()["torproject"]])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok, result.error
+    assert result.ip == EXIT_A
+    assert result.tor_confirmed is True
+    assert result.agreeing == 3
+    assert result.rounds == 1
+    assert script.calls == [*NAMES, *["torproject"] * drops]
+
+
+def test_missing_quorum_votes_are_asked_again():
+    script = Script(
+        ipify=[DROPPED, standard()["ipify"]],
+        icanhazip=[HttpResponse(503, "Service Unavailable", b""), standard()["icanhazip"]],
+    )
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok, result.error
+    assert script.calls == [*NAMES, "ipify", "icanhazip"]
+
+
+def test_a_provider_that_keeps_failing_is_asked_a_bounded_number_of_times():
+    script = Script(torproject=[DROPPED])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert not result.ok
+    assert result.tor_confirmed is None
+    assert result.error == "Tor route was not positively confirmed for the consensus IP"
+    assert script.calls == [*NAMES, *["torproject"] * PROVIDER_RETRIES]
+
+
+def test_a_failed_provider_is_not_asked_again_when_the_quorum_is_met():
+    script = Script(icanhazip=[DROPPED])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok
+    assert script.calls == list(NAMES)
+
+
+def test_a_provider_that_timed_out_is_not_asked_again():
+    script = Script(torproject=[ProbeTimeoutError("deadline")])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert not result.ok
+    assert script.calls == list(NAMES)
+
+
+def test_a_dropped_provider_is_asked_again_while_another_one_times_out():
+    script = Script(
+        torproject=[DROPPED, standard()["torproject"]],
+        ipify=[ProbeTimeoutError("deadline")],
+    )
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok, result.error
+    assert script.calls == [*NAMES, "torproject"]
+
+
+def test_asking_again_takes_no_longer_than_every_provider_timing_out():
+    now = [0.0]
+
+    class LateDrops(Script):
+        def __call__(self, url):
+            now[0] += 0.1 if "icanhazip" in url else 14.0
+            return super().__call__(url)
+
+    script = LateDrops(torproject=[DROPPED], ipify=[DROPPED])
+    config = VerifyConfig(timeout_seconds=15)
+    assert not ExitVerifier(SocksConfig(), config, fetch=script, clock=lambda: now[0]).verify().ok
+    assert script.calls == [*NAMES, "torproject"]
+    assert now[0] <= 45
+
+
+def test_the_last_answer_counts_when_there_is_no_time_for_another_provider():
+    now = [0.0]
+
+    class LateDrops(Script):
+        def __call__(self, url):
+            now[0] += 0.1 if "icanhazip" in url else 14.0
+            return super().__call__(url)
+
+    script = LateDrops(torproject=[DROPPED, standard()["torproject"]], ipify=[DROPPED])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script, clock=lambda: now[0]).verify()
+    assert result.ok, result.error
+    assert script.calls == [*NAMES, "torproject"]
+
+
+def test_nothing_is_asked_again_when_no_provider_answers():
+    script = Script(torproject=[DROPPED], ipify=[DROPPED], icanhazip=[DROPPED])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert not result.ok
+    assert script.calls == list(NAMES)
+
+
+def test_a_lone_provider_is_asked_again():
+    script = Script(torproject=[DROPPED, standard()["torproject"]])
+    config = VerifyConfig(quorum=1, providers=("torproject",))
+    result = ExitVerifier(SocksConfig(), config, fetch=script).verify()
+    assert result.ok, result.error
+    assert script.calls == ["torproject"] * 2
+
+
+def test_a_tor_negative_answer_after_a_failure_is_final():
+    script = Script(torproject=[DROPPED, standard(is_tor=False)["torproject"]])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert not result.ok
+    assert result.tor_confirmed is False
+    assert "Tor-negative" in (result.error or "")
+    assert script.calls == [*NAMES, "torproject"]
+
+
+def test_an_answer_from_another_exit_after_a_failure_starts_a_new_round():
+    moved = standard(EXIT_B, EXIT_B, EXIT_B)
+    script = Script(
+        torproject=[DROPPED, moved["torproject"]],
+        ipify=[standard()["ipify"], moved["ipify"]],
+        icanhazip=[standard()["icanhazip"], moved["icanhazip"]],
+    )
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok, result.error
+    assert result.ip == EXIT_B
+    assert result.rounds == 2
+
+
+def test_no_provider_is_asked_again_after_a_stop_request():
+    script = Script(torproject=[DROPPED])
+    verifier = ExitVerifier(
+        SocksConfig(), VerifyConfig(), fetch=script, cancelled=lambda: len(script.calls) >= 3
+    )
+    assert not verifier.verify().ok
+    assert script.calls == list(NAMES)
+
+
+def test_end_to_end_one_dropped_connection_does_not_fail_verification(socks, echo, ca_file):
+    echo.responses["check.torproject.org"].dropped = 1
+    verifier = ExitVerifier(socks.socks_config(), VerifyConfig(ca_file=ca_file, timeout_seconds=5))
+    result = verifier.verify()
+    assert result.ok, result.error
+    assert result.tor_confirmed is True
+    assert [r["host"] for r in echo.requests].count("check.torproject.org") == 2
 
 
 def test_single_round_configuration():

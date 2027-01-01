@@ -427,6 +427,8 @@ class EchoResponse:
     headers: dict[str, str] = field(default_factory=dict)
     drip_delay: float = 0.0
     chunked: bool = False
+    dropped: int = 0
+    """Close this many connections without an answer before answering."""
 
 
 class FakeHttps:
@@ -450,6 +452,10 @@ class FakeHttps:
                     {"host": host, "path": self.path, "user_agent": self.headers.get("User-Agent", "")}
                 )
                 response = server.responses.get(host, EchoResponse(b"not found", status=404))
+                if response.dropped:
+                    response.dropped -= 1
+                    self.close_connection = True
+                    return
                 self.send_response(response.status)
                 for name, value in response.headers.items():
                     self.send_header(name, value)

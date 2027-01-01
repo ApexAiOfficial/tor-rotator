@@ -91,8 +91,22 @@ functionality disabled) never produce the event.
   Tor 0.4.9 showed providers disagreeing right after bootstrap. Because Tor prefers the most
   recently used circuit of a bucket, a fresh sequential round normally converges on one
   exit, so a disagreement-only failure is re-sampled up to `verify.max_rounds` times. A
-  Tor-negative result is final, and provider failures are left to the rotation's own retry
-  loop.
+  Tor-negative result is final.
+- **Asking again.** A provider that fails to answer has not disagreed, so it does not start a
+  new round. If a round fails for missing answers alone, the silent providers are asked again
+  through the same bucket, at most twice each per verification (`PROVIDER_RETRIES`). This
+  matters most for check.torproject.org, the only source of Tor confirmation: live runs showed
+  exits resetting single TLS connections to it. Nothing is asked again when no provider
+  answered at all, so an outage is not reported later than before; a lone configured provider
+  is the exception. The rotation's own retry loop comes on top.
+- **Time limit.** A provider that timed out is not asked again, and another one only while its
+  probe would end within the time that all providers timing out would take. Providers that
+  hang or drop connections can therefore hold one rotation with default settings for at most
+  274 s: five verifications of 45 s, 42 s on the control port, and 7 s of pauses. That is
+  below `TimeoutStartSec=300s` in `tor-rotator-rotate.service`, and a test checks it. Two
+  cases are outside this limit: larger `[verify]` values, and providers that keep disagreeing
+  while an answer is slow or another provider hangs (up to `max_rounds` rounds per
+  verification). Raise `TimeoutStartSec` for those.
 - **Consensus.** See the rules in `consensus.py` and the README. The decisive change from 1.x
   is that Tor confirmation is *bound to the consensus IP*.
 - **Exit addresses must be global.** `ipaddress.is_global` rejects private, loopback,

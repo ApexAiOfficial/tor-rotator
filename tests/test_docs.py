@@ -84,6 +84,12 @@ def test_changelog_top_entry_is_current_version():
     assert top.group(1) == __version__
 
 
+def test_readme_installs_the_current_version():
+    named = re.findall(r"(?:tor-rotator@v|release download v|tor_rotator-)(\d+\.\d+\.\d+)", README)
+    assert len(named) == 4
+    assert set(named) == {__version__}
+
+
 def test_pyproject_metadata():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
