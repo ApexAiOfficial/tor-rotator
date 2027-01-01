@@ -105,8 +105,8 @@ functionality disabled) never produce the event.
   274 s: five verifications of 45 s, 42 s on the control port, and 7 s of pauses. That is
   below `TimeoutStartSec=300s` in `tor-rotator-rotate.service`, and a test checks it. Two
   cases are outside this limit: larger `[verify]` values, and providers that keep disagreeing
-  while each takes many seconds to answer (up to `max_rounds` rounds per verification). Raise
-  `TimeoutStartSec` for those.
+  while an answer is slow or another provider hangs (up to `max_rounds` rounds per
+  verification). Raise `TimeoutStartSec` for those.
 - **Consensus.** See the rules in `consensus.py` and the README. The decisive change from 1.x
   is that Tor confirmation is *bound to the consensus IP*.
 - **Exit addresses must be global.** `ipaddress.is_global` rejects private, loopback,

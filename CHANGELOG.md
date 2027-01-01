@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows
   individual failures: that provider alone can confirm Tor. When a verification fails only
   because answers are missing, each provider that failed is now asked again, at most twice per
   verification and not after a timeout. Providers that hang or drop connections cannot hold a
-  rotation with default settings beyond the one-shot systemd unit's time limit. Disagreement,
-  Tor-negative answers and a complete loss of the network are handled as before.
+  rotation with default settings beyond the one-shot systemd unit's time limit, unless the
+  other providers keep disagreeing. Disagreement, Tor-negative answers and a complete loss of
+  the network are handled as before.
 - The documentation states which provider failures the quorum tolerates and which it does not.
 
 ### Changed
