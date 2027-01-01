@@ -174,6 +174,7 @@ def test_exit_ip_changes_within_a_few_rotations(tmp_path):
     assert changed, "three verified rotations never moved to a different exit"
 
 
+@pytest.mark.timeout(1200)
 def test_cli_end_to_end(tmp_path):
     assert LIVE_DIR
     config = tmp_path / "config.toml"
@@ -190,7 +191,8 @@ mode = "unix"
 socket_path = "{LIVE_DIR}/socks"
 
 [verify]
-timeout_seconds = 40
+timeout_seconds = 20
+attempts_after_rotation = 2
 
 [runtime]
 state_file = "{tmp_path}/state.json"
@@ -206,7 +208,7 @@ log_format = "json"
             [sys.executable, "-m", "tor_rotator", "--config", str(config), command],
             capture_output=True,
             text=True,
-            timeout=240,
+            timeout=240,  # above the 225 s a rotation takes when every provider hangs
             check=False,
         )
         assert proc.stdout, (command, proc.returncode, proc.stderr)

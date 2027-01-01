@@ -254,6 +254,52 @@ def test_a_failed_provider_is_not_asked_again_when_the_quorum_is_met():
     assert script.calls == list(NAMES)
 
 
+def test_a_provider_that_timed_out_is_not_asked_again():
+    script = Script(torproject=[ProbeTimeoutError("deadline")])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert not result.ok
+    assert script.calls == list(NAMES)
+
+
+def test_a_dropped_provider_is_asked_again_while_another_one_times_out():
+    script = Script(
+        torproject=[DROPPED, standard()["torproject"]],
+        ipify=[ProbeTimeoutError("deadline")],
+    )
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()
+    assert result.ok, result.error
+    assert script.calls == [*NAMES, "torproject"]
+
+
+def test_asking_again_takes_no_longer_than_every_provider_timing_out():
+    now = [0.0]
+
+    class LateDrops(Script):
+        def __call__(self, url):
+            now[0] += 0.1 if "icanhazip" in url else 14.0
+            return super().__call__(url)
+
+    script = LateDrops(torproject=[DROPPED], ipify=[DROPPED])
+    config = VerifyConfig(timeout_seconds=15)
+    assert not ExitVerifier(SocksConfig(), config, fetch=script, clock=lambda: now[0]).verify().ok
+    assert script.calls == [*NAMES, "torproject"]
+    assert now[0] <= 45
+
+
+def test_the_last_answer_counts_when_there_is_no_time_for_another_provider():
+    now = [0.0]
+
+    class LateDrops(Script):
+        def __call__(self, url):
+            now[0] += 0.1 if "icanhazip" in url else 14.0
+            return super().__call__(url)
+
+    script = LateDrops(torproject=[DROPPED, standard()["torproject"]], ipify=[DROPPED])
+    result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script, clock=lambda: now[0]).verify()
+    assert result.ok, result.error
+    assert script.calls == [*NAMES, "torproject"]
+
+
 def test_nothing_is_asked_again_when_no_provider_answers():
     script = Script(torproject=[DROPPED], ipify=[DROPPED], icanhazip=[DROPPED])
     result = ExitVerifier(SocksConfig(), VerifyConfig(), fetch=script).verify()

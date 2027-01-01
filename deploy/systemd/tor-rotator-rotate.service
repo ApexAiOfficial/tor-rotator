@@ -16,6 +16,8 @@ SupplementaryGroups=debian-tor
 ExecStart=/opt/tor-rotator/venv/bin/tor-rotator --config /etc/tor-rotator/config.toml rotate
 # Exit 5 means another rotation held the lock: nothing changed, not a failure.
 SuccessExitStatus=5
+# Enough for the default settings when providers hang (274 s). Raise it with verify.timeout_seconds,
+# verify.attempts_after_rotation or the number of providers.
 TimeoutStartSec=300s
 Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 

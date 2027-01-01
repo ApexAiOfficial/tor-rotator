@@ -99,6 +99,14 @@ functionality disabled) never produce the event.
   exits resetting single TLS connections to it. Nothing is asked again when no provider
   answered at all, so an outage is not reported later than before; a lone configured provider
   is the exception. The rotation's own retry loop comes on top.
+- **Time limit.** A provider that timed out is not asked again, and another one only while its
+  probe would end within the time that all providers timing out would take. Providers that
+  hang or drop connections can therefore hold one rotation with default settings for at most
+  274 s: five verifications of 45 s, 42 s on the control port, and 7 s of pauses. That is
+  below `TimeoutStartSec=300s` in `tor-rotator-rotate.service`, and a test checks it. Two
+  cases are outside this limit: larger `[verify]` values, and providers that keep disagreeing
+  while each takes many seconds to answer (up to `max_rounds` rounds per verification). Raise
+  `TimeoutStartSec` for those.
 - **Consensus.** See the rules in `consensus.py` and the README. The decisive change from 1.x
   is that Tor confirmation is *bound to the consensus IP*.
 - **Exit addresses must be global.** `ipaddress.is_global` rejects private, loopback,

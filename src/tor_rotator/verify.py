@@ -16,6 +16,8 @@ connections, and the default quorum depends on one particular provider: only
 check.torproject.org can confirm Tor. When a round fails for missing answers alone, the
 providers that failed are therefore asked again, at most ``PROVIDER_RETRIES`` times each per
 verification. Nothing is asked again when no provider answered (Tor or the network is down).
+Asking again is also bounded in time: a provider that timed out is not asked again, and no
+verification lasts longer for it than it would if every provider timed out.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from typing import Final
 
 from . import consensus, providers
 from .config import SocksConfig, VerifyConfig
-from .errors import ConfigurationError, TorRotatorError
+from .errors import ConfigurationError, ProbeTimeoutError, TorRotatorError
 from .models import ProviderObservation, VerificationResult
 from .socks import SocksEndpoint
 from .transport import HttpResponse, create_ssl_context, https_get
@@ -87,9 +89,11 @@ class ExitVerifier:
         started = self._clock()
         rounds = 0
         retries = [PROVIDER_RETRIES] * len(self._providers)
+        # A lone provider gets room for one more probe.
+        ask_until = started + max(2, len(self._providers)) * self.config.timeout_seconds
         while True:
             rounds += 1
-            observations, outcome = self._round(fetch, retries)
+            observations, outcome = self._round(fetch, retries, ask_until)
             if not outcome.resample or rounds >= self.config.max_rounds or self._cancelled():
                 break
         return VerificationResult(
@@ -108,13 +112,19 @@ class ExitVerifier:
         )
 
     def _round(
-        self, fetch: Fetch, retries: list[int]
+        self, fetch: Fetch, retries: list[int], ask_until: float
     ) -> tuple[list[ProviderObservation], consensus.ConsensusOutcome]:
         """Ask every provider once, then the failed ones again while the outcome needs them.
 
         *retries* holds what is left of each provider's allowance and is updated in place.
+        No provider is asked again when its probe could end after *ask_until*.
         """
-        observations = [self._probe(p, fetch) for p in self._providers]
+
+        def room() -> bool:
+            return self._clock() + self.config.timeout_seconds <= ask_until
+
+        timed_out: set[str] = set()
+        observations = [self._probe(p, fetch, timed_out) for p in self._providers]
         while True:
             outcome = consensus.evaluate(
                 observations,
@@ -125,17 +135,23 @@ class ExitVerifier:
             # One answer shows that Tor and the network work. A lone provider has no peer to
             # show that, so it is always asked again.
             reachable = outcome.responded > 0 or len(self._providers) == 1
-            silent = [i for i, o in enumerate(observations) if not o.ok and retries[i] > 0]
-            if not (outcome.starved and reachable and silent) or self._cancelled():
+            silent = [
+                i
+                for i, o in enumerate(observations)
+                if not o.ok and retries[i] > 0 and o.provider not in timed_out
+            ]
+            if not (outcome.starved and reachable and silent and room()) or self._cancelled():
                 return observations, outcome
             for index in silent:
+                if not room():
+                    break
                 retries[index] -= 1
                 provider = self._providers[index]
                 LOG.info(
                     "verification provider failed to answer; asking again",
                     extra={"provider": provider.name, "error": observations[index].error},
                 )
-                observations[index] = self._probe(provider, fetch)
+                observations[index] = self._probe(provider, fetch, timed_out)
 
     def _default_fetch(self) -> Fetch:
         context = self._ssl_context
@@ -153,7 +169,8 @@ class ExitVerifier:
 
         return fetch
 
-    def _probe(self, provider: providers.Provider, fetch: Fetch) -> ProviderObservation:
+    def _probe(self, provider: providers.Provider, fetch: Fetch, timed_out: set[str]) -> ProviderObservation:
+        """Ask *provider* once; its name is added to *timed_out* if the deadline passed."""
         if self._cancelled():
             return ProviderObservation(provider=provider.name, ok=False, error="cancelled: stop requested")
         started = self._clock()
@@ -165,6 +182,8 @@ class ExitVerifier:
             if not provider.tor_authority:
                 is_tor = None  # only a Tor-authoritative provider may vouch for (or against) Tor
         except (TorRotatorError, OSError, http.client.HTTPException, ValueError) as exc:
+            if isinstance(exc, ProbeTimeoutError):
+                timed_out.add(provider.name)
             return ProviderObservation(
                 provider=provider.name,
                 ok=False,

@@ -103,7 +103,7 @@ Tor Rotator models each of these facts explicitly:
   exit, or worse, voted away.
 - **Failed answers are asked again:** exits drop single connections, and only
   `check.torproject.org` can confirm Tor. When a verification fails only because answers are
-  missing, each provider that failed is asked again up to twice.
+  missing, each provider that failed is asked again up to twice, unless it timed out.
 - **Strict consensus:** ties are never broken arbitrarily, dissent fails verification by
   default, a provider cannot vote twice, and Tor confirmation counts only for the consensus
   IP. A Tor-negative observation always fails.
@@ -497,7 +497,7 @@ and residual risks.
   address) and their timing. Tor confirmation depends on `check.torproject.org`. Use
   `[verify.custom_providers]` to rely on endpoints you operate.
 - **Provider availability.** Some services rate-limit or challenge Tor exits. A provider that
-  fails once is asked again when the result depends on it, and the quorum tolerates an IP-only
+  drops a connection is asked again when the result depends on it, and the quorum tolerates an IP-only
   provider that keeps failing. It does not replace `torproject`: with
   `require_tor_confirmation` (default), an exit from which `check.torproject.org` stays
   unreachable cannot be verified. Otherwise you can choose other providers.
@@ -521,7 +521,7 @@ for detail.
 | `Tor-negative observation … traffic is not exiting via Tor` | **The SOCKS endpoint is not routing through Tor.** Check `[socks]` and the `socks_listener` doctor check before anything else. |
 | `configured … is not a Tor SOCKS listener` | `[socks]` points at the wrong port or socket; compare with the listeners Tor reports. |
 | `CERTIFICATE_VERIFY_FAILED` | No CA trust store. Install `ca-certificates`, or set `verify.ca_file`. |
-| `Tor route was not positively confirmed for the consensus IP` | `check.torproject.org` did not answer through this exit, also when asked again (its entry in `observations` says why). Run `rotate` for another exit; if it persists, the service is down or blocks your exits. |
+| `Tor route was not positively confirmed for the consensus IP` | `check.torproject.org` did not answer through this exit (its entry in `observations` says why). Run `rotate` for another exit; if it persists, the service is down or blocks your exits. |
 | `probe exceeded its 15s deadline` | Slow circuits or network. Raise `verify.timeout_seconds`, and check `doctor` for bootstrap/liveness. |
 | `HTTP 403`/`HTTP 429` from a provider | The provider is blocking or rate-limiting Tor exits. Use other built-ins or a custom provider. |
 | Exit code `5` | Another rotation is in progress (e.g. `watch` and a manual `rotate`). Nothing was changed. |
