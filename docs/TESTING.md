@@ -68,5 +68,11 @@ runs `pytest -m live tests/live`, which covers:
 - a verified exit change within a few rotations;
 - the CLI end to end via `python -m tor_rotator`.
 
+The network itself is not under test. Some exits keep resetting connections to one provider, so
+a step to which a provider did not answer is repeated through another exit, at most three times
+in all (`tests/live_support.py`, tested offline in `tests/test_live_support.py`). Any other
+failure ends the test at once. A Tor-negative answer is never repeated, and a run in which Tor is
+never confirmed fails.
+
 Live tests contact the Tor network and public IP-echo services; they are opt-in for that
 reason.
