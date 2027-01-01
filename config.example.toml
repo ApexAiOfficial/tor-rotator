@@ -60,7 +60,8 @@ attempts_after_rotation = 4
 retry_delay_seconds = 2.0
 # Sampling rounds per verification when providers disagree. Tor can move a single probe stream
 # to another circuit (e.g. when an exit refuses a destination); a fresh sequential round
-# normally converges on one exit. Tor-negative results are never re-sampled.
+# normally converges on one exit. Tor-negative results are never re-sampled. A provider that
+# merely fails to answer does not start a round; it is asked again up to twice if needed.
 max_rounds = 3
 # Built-in providers: torproject (Tor-authoritative), ipify, icanhazip, aws.
 providers = ["torproject", "ipify", "icanhazip"]

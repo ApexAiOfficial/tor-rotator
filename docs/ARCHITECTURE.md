@@ -91,8 +91,14 @@ functionality disabled) never produce the event.
   Tor 0.4.9 showed providers disagreeing right after bootstrap. Because Tor prefers the most
   recently used circuit of a bucket, a fresh sequential round normally converges on one
   exit, so a disagreement-only failure is re-sampled up to `verify.max_rounds` times. A
-  Tor-negative result is final, and provider failures are left to the rotation's own retry
-  loop.
+  Tor-negative result is final.
+- **Asking again.** A provider that fails to answer has not disagreed, so it does not start a
+  new round. If a round fails for missing answers alone, the silent providers are asked again
+  through the same bucket, at most twice each per verification (`PROVIDER_RETRIES`). This
+  matters most for check.torproject.org, the only source of Tor confirmation: live runs showed
+  exits resetting single TLS connections to it. Nothing is asked again when no provider
+  answered at all, so an outage is not reported later than before; a lone configured provider
+  is the exception. The rotation's own retry loop comes on top.
 - **Consensus.** See the rules in `consensus.py` and the README. The decisive change from 1.x
   is that Tor confirmation is *bound to the consensus IP*.
 - **Exit addresses must be global.** `ipaddress.is_global` rejects private, loopback,

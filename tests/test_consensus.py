@@ -187,3 +187,11 @@ def test_resample_flag():
     assert not clean.split and not clean.resample
     starved = run([tor(EXIT_A), failed("ipify")])
     assert not starved.split and not starved.resample
+
+
+def test_starved_flag_marks_failures_caused_by_missing_answers_only():
+    assert run([tor(EXIT_A), failed("ipify")]).starved
+    assert run([failed("torproject"), plain("ipify", EXIT_A), plain("icanhazip", EXIT_A)]).starved
+    assert not run([tor(EXIT_A), plain("ipify", EXIT_A), failed("icanhazip")]).starved  # ok
+    assert not run([tor(EXIT_A), plain("ipify", EXIT_B), failed("icanhazip")]).starved  # split
+    assert not run([tor(EXIT_A, is_tor=False), failed("ipify")]).starved  # Tor-negative
